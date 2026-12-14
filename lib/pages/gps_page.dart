@@ -1,10 +1,10 @@
-import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
+
 import '../constants/app_colors.dart';
-import '../painters/route_painter.dart';
-import '../services/location_service.dart';
-import '../widgets/info_card.dart';
+import '../models/fleet_model.dart';
+import '../services/fleet_service.dart';
+import '../services/tracking_service.dart';
 
 class GpsPage extends StatefulWidget {
   const GpsPage({super.key});
@@ -14,147 +14,342 @@ class GpsPage extends StatefulWidget {
 }
 
 class _GpsPageState extends State<GpsPage> {
-  final locationService = LocationService();
-  StreamSubscription<Position>? subscription;
-  bool tracking = false;
-  int seconds = 0;
-  int points = 0;
-  Timer? timer;
-  Position? currentPosition;
-  String? error;
+  final FleetService fleetService = FleetService();
+  final TrackingService trackingService = TrackingService();
 
-  String get duration {
-    final h = seconds ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    final s = seconds % 60;
-    return '${h.toString().padLeft(2, '0')}:'
-        '${m.toString().padLeft(2, '0')}:'
-        '${s.toString().padLeft(2, '0')}';
+  FleetModel? selectedFleet;
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+
+    trackingService.addListener(_refresh);
+    _loadFleet();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadFleet() async {
+    final fleet = trackingService.activeFleet ??
+        await fleetService.getSelectedFleet();
+
+    if (!mounted) return;
+
+    setState(() {
+      selectedFleet = fleet;
+      loading = false;
+    });
   }
 
   Future<void> _toggleTracking() async {
-    if (tracking) {
-      await subscription?.cancel();
-      timer?.cancel();
-      setState(() => tracking = false);
-      return;
-    }
+    final fleet = selectedFleet;
 
-    try {
-      await locationService.ensurePermission();
-      setState(() {
-        tracking = true;
-        error = null;
-      });
-      subscription = locationService.positionStream().listen(
-        (position) {
-          if (!mounted) return;
-          setState(() {
-            currentPosition = position;
-            points++;
-          });
-        },
-        onError: (e) {
-          if (mounted) setState(() {
-            error = e.toString();
-            tracking = false;
-          });
-        },
-      );
-      timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted && tracking) setState(() => seconds++);
-      });
-    } catch (e) {
-      setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    if (fleet == null || trackingService.busy) return;
+
+    if (trackingService.tracking) {
+      await trackingService.stop();
+    } else {
+      await trackingService.start(fleet);
     }
   }
 
   @override
   void dispose() {
-    subscription?.cancel();
-    timer?.cancel();
+    // Hanya melepas listener UI.
+    // Tracking tidak dihentikan ketika kembali ke dashboard.
+    trackingService.removeListener(_refresh);
     super.dispose();
+  }
+
+  Widget _buildFleetCard() {
+    final fleet = selectedFleet;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.lightBlue,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.directions_bus_outlined,
+            size: 34,
+            color: AppColors.primaryBlue,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ARMADA TERPILIH',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.primaryBlue,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  fleet?.routeName ?? 'Belum memilih armada',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  fleet?.plateNumber ?? '-',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: AppColors.greyText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusCard() {
+    final active = trackingService.tracking;
+    final connected = trackingService.connected;
+
+    final color = active
+        ? connected
+            ? AppColors.green
+            : Colors.orange.shade800
+        : AppColors.greyText;
+
+    final status = active
+        ? connected
+            ? 'Sedang Beroperasi'
+            : 'Koneksi Terganggu'
+        : 'Belum Beroperasi';
+
+    final description = active
+        ? connected
+            ? 'Lokasi angkot Anda sedang dibagikan '
+                'kepada penumpang.'
+            : 'Lokasi belum berhasil dikirim. '
+                'Pastikan internet dan GPS aktif.'
+        : 'Mulai perjalanan untuk membagikan '
+            'lokasi angkot kepada penumpang.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.15),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              active
+                  ? Icons.location_on
+                  : Icons.location_off_outlined,
+              size: 42,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            status,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            description,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 15,
+              height: 1.5,
+              color: AppColors.textDark,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDurationCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'Durasi operasional',
+            style: TextStyle(
+              fontSize: 14,
+              color: AppColors.greyText,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            trackingService.formattedDuration,
+            style: const TextStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textDark,
+            ),
+          ),
+          if (trackingService.lastUpdatedAt != null) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Lokasi berhasil diperbarui',
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.green,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrackingButton() {
+    final active = trackingService.tracking;
+    final busy = trackingService.busy;
+
+    return SizedBox(
+      width: double.infinity,
+      height: 60,
+      child: ElevatedButton.icon(
+        onPressed: busy || selectedFleet == null
+            ? null
+            : _toggleTracking,
+        icon: busy
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                ),
+              )
+            : Icon(
+                active ? Icons.stop : Icons.play_arrow,
+                size: 26,
+              ),
+        label: Text(
+          busy
+              ? 'Mohon tunggu...'
+              : active
+                  ? 'Akhiri Perjalanan'
+                  : 'Mulai Perjalanan',
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor:
+              active ? Colors.red.shade700 : AppColors.green,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Pelacakan GPS')),
-      body: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('Bagikan lokasi selama bertugas',
-          style: TextStyle(color: AppColors.greyText)),
-        const SizedBox(height: 18),
-        Container(
-          padding: const EdgeInsets.all(15),
-          decoration: BoxDecoration(
-            color: tracking ? const Color(0xFFE8F7EF) : AppColors.lightBlue,
-            borderRadius: BorderRadius.circular(14)),
-          child: Row(children: [
-            Icon(Icons.gps_fixed,
-              color: tracking ? AppColors.green : AppColors.primaryBlue),
-            const SizedBox(width: 10),
-            Expanded(child: Text(
-              tracking ? 'GPS sedang digunakan' : 'GPS siap digunakan',
-              style: const TextStyle(fontWeight: FontWeight.bold))),
-          ]),
-        ),
-        if (error != null) ...[
-          const SizedBox(height: 10),
-          Text(error!, style: const TextStyle(color: Colors.red)),
-        ],
-        const SizedBox(height: 18),
-        Container(
-          height: 230,
-          decoration: BoxDecoration(
-            color: const Color(0xFFEAF2F8),
-            borderRadius: BorderRadius.circular(16)),
-          clipBehavior: Clip.antiAlias,
-          child: CustomPaint(
-            painter: RoutePainter(),
-            child: Center(
-              child: currentPosition == null
-                  ? const Text('Peta ilustrasi rute',
-                      style: TextStyle(color: AppColors.navy))
-                  : Container(
-                      padding: const EdgeInsets.all(8),
-                      color: Colors.white.withOpacity(.9),
-                      child: Text(
-                        '${currentPosition!.latitude.toStringAsFixed(5)}, '
-                        '${currentPosition!.longitude.toStringAsFixed(5)}',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+      appBar: AppBar(
+        title: const Text('Pelacakan GPS'),
+      ),
+      body: loading
+          ? const Center(
+              child: CircularProgressIndicator(),
+            )
+          : ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                _buildFleetCard(),
+
+                const SizedBox(height: 20),
+
+                _buildStatusCard(),
+
+                const SizedBox(height: 18),
+
+                _buildDurationCard(),
+
+                if (trackingService.error != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      trackingService.error!,
+                      style: TextStyle(
+                        color: Colors.red.shade800,
+                        fontSize: 14,
                       ),
                     ),
+                  ),
+                ],
+
+                const SizedBox(height: 24),
+
+                _buildTrackingButton(),
+
+                const SizedBox(height: 18),
+
+                const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      color: AppColors.greyText,
+                      size: 20,
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Pastikan GPS dan koneksi internet '
+                        'tetap aktif selama beroperasi.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.5,
+                          color: AppColors.greyText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ),
-        ),
-        const SizedBox(height: 23),
-        const Text('Ringkasan sesi',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(child: InfoCard(title: 'Durasi', value: duration)),
-          const SizedBox(width: 12),
-          Expanded(child: InfoCard(title: 'Lokasi terekam', value: '$points titik')),
-        ]),
-        if (currentPosition != null) ...[
-          const SizedBox(height: 12),
-          Text('Koordinat: ${currentPosition!.latitude}, ${currentPosition!.longitude}',
-            style: const TextStyle(fontSize: 11, color: AppColors.greyText)),
-        ],
-        const SizedBox(height: 22),
-        SizedBox(
-          height: 52,
-          child: ElevatedButton.icon(
-            onPressed: _toggleTracking,
-            icon: Icon(tracking ? Icons.stop : Icons.location_on),
-            label: Text(tracking ? 'Berhenti Pelacakan' : 'Mulai Pelacakan'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: tracking ? Colors.red : AppColors.green,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-          ),
-        ),
-      ]),
     );
   }
 }
