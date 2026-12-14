@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
 import '../models/driver_model.dart';
+import '../models/fleet_model.dart';
+
 import '../services/auth_service.dart';
+import '../services/fleet_service.dart';
+
 import '../widgets/dashboard_menu_card.dart';
 
 import 'login_page.dart';
@@ -21,11 +25,15 @@ class DashboardPage extends StatefulWidget {
   });
 
   @override
-  State<DashboardPage> createState() => _DashboardPageState();
+  State<DashboardPage> createState() =>
+      _DashboardPageState();
 }
 
 class _DashboardPageState extends State<DashboardPage> {
   final AuthService authService = AuthService();
+  final FleetService fleetService = FleetService();
+
+  FleetModel? selectedFleet;
 
   bool isActive = false;
   bool loadingStatus = true;
@@ -37,24 +45,121 @@ class _DashboardPageState extends State<DashboardPage> {
     loadStatus();
   }
 
-  // MEMBACA STATUS TERSIMPAN
+  // Membaca status pengemudi dan armada terkonfirmasi.
   Future<void> loadStatus() async {
-    final status = await authService.getOperationalStatus();
+    try {
+      final status =
+          await authService.getOperationalStatus();
+
+      final fleet =
+          await fleetService.getSelectedFleet();
+
+      if (status && fleet == null) {
+        await authService.setOperationalStatus(false);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        selectedFleet = fleet;
+        isActive = status && fleet != null;
+        loadingStatus = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        loadingStatus = false;
+        isActive = false;
+      });
+
+      showMessage('Gagal membaca status: $e');
+    }
+  }
+
+  void showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  // Membuka halaman armada.
+  Future<void> openFleetPage() async {
+    if (loadingStatus || savingStatus) return;
+
+    if (isActive) {
+      showMessage(
+        'Nonaktifkan status operasional sebelum '
+        'mengganti armada.',
+      );
+      return;
+    }
+
+    final confirmed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const FleetPage(),
+      ),
+    );
 
     if (!mounted) return;
 
-    setState(() {
-      isActive = status;
-      loadingStatus = false;
-    });
+    await loadStatus();
+
+    if (!mounted) return;
+
+    if (confirmed == true && selectedFleet != null) {
+      showMessage(
+        'Armada ${selectedFleet!.plateNumber} '
+        'berhasil dikonfirmasi.',
+      );
+    }
   }
 
-  // MENGUBAH STATUS PENGEMUDI
+  // Validasi armada sebelum mengakses GPS.
+  Future<void> openGpsPage() async {
+    if (loadingStatus || savingStatus) return;
+
+    if (selectedFleet == null) {
+      showMessage(
+        'Konfirmasi armada terlebih dahulu.',
+      );
+
+      await openFleetPage();
+      return;
+    }
+
+    if (!mounted) return;
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const GpsPage(),
+      ),
+    );
+
+    if (!mounted) return;
+
+    await loadStatus();
+  }
+
+  // Mengubah status operasional pengemudi.
   Future<void> toggleStatus(bool value) async {
-    if (savingStatus) return;
+    if (savingStatus || loadingStatus) return;
+
+    if (value && selectedFleet == null) {
+      showMessage(
+        'Pilih dan konfirmasi armada terlebih dahulu.',
+      );
+
+      await openFleetPage();
+      return;
+    }
 
     setState(() {
-      isActive = value;
       savingStatus = true;
     });
 
@@ -63,26 +168,19 @@ class _DashboardPageState extends State<DashboardPage> {
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            value
-                ? 'Status pengemudi aktif.'
-                : 'Status pengemudi nonaktif.',
-          ),
-          duration: const Duration(seconds: 2),
-        ),
+      setState(() {
+        isActive = value;
+      });
+
+      showMessage(
+        value
+            ? 'Status pengemudi aktif.'
+            : 'Status pengemudi nonaktif.',
       );
     } catch (e) {
       if (!mounted) return;
 
-      setState(() {
-        isActive = !value;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal mengubah status: $e')),
-      );
+      showMessage('Gagal mengubah status: $e');
     } finally {
       if (mounted) {
         setState(() {
@@ -92,18 +190,220 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  // LOGOUT
+  // Logout.
   Future<void> logout() async {
-    await authService.logout();
+    if (savingStatus || loadingStatus) return;
 
-    if (!mounted) return;
+    try {
+      await authService.setOperationalStatus(false);
+      await fleetService.clearSelectedFleet();
+      await authService.logout();
 
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const LoginPage(),
+      if (!mounted) return;
+
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const LoginPage(),
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      showMessage('Gagal keluar: $e');
+    }
+  }
+
+  // Kartu armada yang digunakan.
+  Widget buildSelectedFleet() {
+    final fleet = selectedFleet;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: openFleetPage,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.lightBlue,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: AppColors.border,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: AppColors.primaryBlue
+                    .withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.directions_bus_outlined,
+                color: AppColors.primaryBlue,
+              ),
+            ),
+
+            const SizedBox(width: 12),
+
+            Expanded(
+              child: Column(
+                crossAxisAlignment:
+                    CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'ARMADA TERPILIH',
+                    style: TextStyle(
+                      color: AppColors.primaryBlue,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 5),
+
+                  Text(
+                    loadingStatus
+                        ? 'Memuat armada...'
+                        : fleet?.routeName ??
+                            'Belum memilih armada',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                      color: AppColors.textDark,
+                    ),
+                  ),
+
+                  const SizedBox(height: 4),
+
+                  Text(
+                    fleet?.plateNumber ??
+                        'Pilih kendaraan untuk mulai bertugas',
+                    style: const TextStyle(
+                      color: AppColors.greyText,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const Icon(
+              Icons.chevron_right,
+              color: AppColors.primaryBlue,
+            ),
+          ],
+        ),
       ),
-      (route) => false,
+    );
+  }
+
+  Widget buildOperationalStatus() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.navy,
+        borderRadius: BorderRadius.circular(19),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment:
+                MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'STATUS PENGEMUDI',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppColors.green
+                          : Colors.grey,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+
+                  const SizedBox(width: 6),
+
+                  Text(
+                    isActive ? 'Aktif' : 'Nonaktif',
+                    style: TextStyle(
+                      color: isActive
+                          ? const Color(0xFF55D9A5)
+                          : Colors.white70,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11,
+                    ),
+                  ),
+
+                  const SizedBox(width: 4),
+
+                  Transform.scale(
+                    scale: 0.75,
+                    child: Switch.adaptive(
+                      value: isActive,
+                      onChanged:
+                          loadingStatus || savingStatus
+                              ? null
+                              : toggleStatus,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: AppColors.green,
+                      inactiveThumbColor: Colors.white,
+                      inactiveTrackColor: Colors.white30,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 10),
+
+          Text(
+            loadingStatus
+                ? 'Memeriksa status...'
+                : isActive
+                    ? 'Siap Beroperasi'
+                    : 'Sedang Tidak Bertugas',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 23,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+
+          const SizedBox(height: 7),
+
+          Text(
+            loadingStatus
+                ? 'Mohon tunggu sebentar'
+                : selectedFleet == null
+                    ? 'Konfirmasi armada terlebih dahulu'
+                    : isActive
+                        ? 'Pengemudi tersedia untuk bertugas'
+                        : 'Aktifkan status jika mulai bekerja',
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -116,7 +416,6 @@ class _DashboardPageState extends State<DashboardPage> {
           children: [
             const SizedBox(height: 10),
 
-            // HEADER
             Text(
               'Halo, ${widget.driver.name}!',
               style: const TextStyle(
@@ -137,116 +436,14 @@ class _DashboardPageState extends State<DashboardPage> {
 
             const SizedBox(height: 24),
 
-            // STATUS PENGEMUDI
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: AppColors.navy,
-                borderRadius: BorderRadius.circular(19),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+            buildSelectedFleet(),
 
-                  // JUDUL DAN STATUS KECIL
-                  Row(
-                    mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'STATUS PENGEMUDI',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+            const SizedBox(height: 14),
 
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: isActive
-                                  ? AppColors.green
-                                  : Colors.grey,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-
-                          const SizedBox(width: 6),
-
-                          Text(
-                            isActive ? 'Aktif' : 'Nonaktif',
-                            style: TextStyle(
-                              color: isActive
-                                  ? const Color(0xFF55D9A5)
-                                  : Colors.white70,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 11,
-                            ),
-                          ),
-
-                          const SizedBox(width: 4),
-
-                          Transform.scale(
-                            scale: 0.75,
-                            child: Switch.adaptive(
-                              value: isActive,
-                              onChanged: loadingStatus ||
-                                      savingStatus
-                                  ? null
-                                  : toggleStatus,
-                              activeThumbColor: Colors.white,
-                              activeTrackColor: AppColors.green,
-                              inactiveThumbColor: Colors.white,
-                              inactiveTrackColor:
-                                  Colors.white30,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  // KETERANGAN STATUS
-                  Text(
-                    loadingStatus
-                        ? 'Memeriksa status...'
-                        : isActive
-                            ? 'Siap Beroperasi'
-                            : 'Sedang Tidak Bertugas',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 23,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-
-                  const SizedBox(height: 7),
-
-                  Text(
-                    loadingStatus
-                        ? 'Mohon tunggu sebentar'
-                        : isActive
-                            ? 'Pengemudi tersedia untuk bertugas'
-                            : 'Aktifkan status jika mulai bekerja',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            buildOperationalStatus(),
 
             const SizedBox(height: 27),
 
-            // MENU UTAMA
             const Text(
               'Menu utama',
               style: TextStyle(
@@ -260,13 +457,12 @@ class _DashboardPageState extends State<DashboardPage> {
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
+              physics:
+                  const NeverScrollableScrollPhysics(),
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
               childAspectRatio: 1.12,
-
               children: [
-
                 DashboardMenuCard(
                   icon: Icons.person_outline,
                   title: 'Profil & Dokumen',
@@ -287,28 +483,16 @@ class _DashboardPageState extends State<DashboardPage> {
                   icon: Icons.directions_bus_outlined,
                   title: 'Armada & Trayek',
                   subtitle: 'Pilih kendaraan',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const FleetPage(),
-                      ),
-                    );
-                  },
+                  onTap: openFleetPage,
                 ),
 
                 DashboardMenuCard(
                   icon: Icons.my_location,
                   title: 'Pelacakan GPS',
-                  subtitle: 'Mulai berbagi lokasi',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const GpsPage(),
-                      ),
-                    );
-                  },
+                  subtitle: selectedFleet == null
+                      ? 'Pilih armada dahulu'
+                      : 'Mulai berbagi lokasi',
+                  onTap: openGpsPage,
                 ),
 
                 DashboardMenuCard(
@@ -319,7 +503,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => const HistoryPage(),
+                        builder: (_) =>
+                            const HistoryPage(),
                       ),
                     );
                   },
@@ -329,7 +514,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
             const SizedBox(height: 22),
 
-            // PENGINGAT
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
@@ -337,7 +521,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment:
+                    CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Pengingat',
@@ -372,7 +557,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
             const SizedBox(height: 16),
 
-            // LOGOUT
             OutlinedButton.icon(
               onPressed: logout,
               icon: const Icon(Icons.logout),
