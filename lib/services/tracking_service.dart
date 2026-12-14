@@ -94,19 +94,15 @@ class TrackingService extends ChangeNotifier {
     String action,
     Map<String, dynamic> data,
   ) async {
-    if (token.isEmpty) {
-      throw Exception('Token tracking belum dikonfigurasi.');
-    }
 
     final response = await http.post(
       Uri.parse('$baseUrl/driver/tracking/$action'),
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
       },
       body: jsonEncode(data),
-    ).timeout(const Duration(seconds: 10));
+    ).timeout(const Duration(seconds: 30));
 
     if (response.statusCode != 200) {
       throw Exception(
