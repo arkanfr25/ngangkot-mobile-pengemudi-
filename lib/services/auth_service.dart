@@ -5,8 +5,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/driver_model.dart';
 
 class AuthService {
-  static const _base = String.fromEnvironment('API_BASE_URL',
-      defaultValue: 'http://10.0.2.2:8000/api');
+    static const _env = String.fromEnvironment('API_BASE_URL');
+  static const _base = _env != ''
+      ? _env
+      : (identical(0, 0.0)
+          ? 'http://127.0.0.1:8000/api' 
+          : 'http://10.0.2.2:8000/api'); 
   static const _tokenKey = 'token';
   static const _activeKey = 'driver_is_active';
 
