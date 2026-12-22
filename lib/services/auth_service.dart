@@ -4,23 +4,20 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/driver_model.dart';
 
-class AuthService {
-    static const _env = String.fromEnvironment('API_BASE_URL');
-  static const _base = _env != ''
-      ? _env
-      : (identical(0, 0.0)
-          ? 'http://127.0.0.1:8000/api' 
-          : 'http://10.0.2.2:8000/api'); 
-  static const _tokenKey = 'token';
-  static const _activeKey = 'driver_is_active';
+import 'api_config.dart';
 
-  Future<Map<String, String>> _headers() async {
+class AuthService {
+  static String get _base => ApiConfig.baseUrl;
+  static final _tokenKey = 'token:$_base';
+  static final _activeKey = 'driver_is_active:$_base';
+
+  Future<Map<String, String>> authorizedHeaders() async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString(_tokenKey);
-    return {
-      'Accept': 'application/json',
-      if (token != null) 'Authorization': 'Bearer $token',
-    };
+    if (token == null || token.isEmpty) {
+      throw Exception('Silakan masuk kembali.');
+    }
+    return {'Accept': 'application/json', 'Authorization': 'Bearer $token'};
   }
 
   Map<String, dynamic> _parse(http.Response r) {
@@ -46,13 +43,18 @@ class AuthService {
       'phone': phone,
       'city': city,
       'password': password,
-    }));
+    }).timeout(const Duration(seconds: 30)));
   }
 
   Future<DriverModel> login(String email, String password) async {
     final data = _parse(await http.post(Uri.parse('$_base/driver/login'),
-        headers: {'Accept': 'application/json'},
-        body: {'email': email, 'password': password}));
+        headers: {
+          'Accept': 'application/json'
+        },
+        body: {
+          'email': email,
+          'password': password
+        }).timeout(const Duration(seconds: 30)));
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, data['token']);
     return DriverModel.fromJson(data['driver']);
@@ -62,8 +64,9 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(_tokenKey) == null) return null;
 
-    final r = await http.get(Uri.parse('$_base/driver/me'),
-        headers: await _headers());
+    final r = await http
+        .get(Uri.parse('$_base/driver/me'), headers: await authorizedHeaders())
+        .timeout(const Duration(seconds: 20));
     if (r.statusCode == 401) {
       await prefs.remove(_tokenKey);
       return null;
@@ -73,9 +76,10 @@ class AuthService {
 
   Future<DriverModel> updateProfile(Map<String, String> fields,
       {PlatformFile? ktp, PlatformFile? sim}) async {
-    final req = http.MultipartRequest('POST', Uri.parse('$_base/driver/profile'))
-      ..headers.addAll(await _headers())
-      ..fields.addAll(fields);
+    final req =
+        http.MultipartRequest('POST', Uri.parse('$_base/driver/profile'))
+          ..headers.addAll(await authorizedHeaders())
+          ..fields.addAll(fields);
 
     for (final e in {'foto_ktp': ktp, 'foto_sim': sim}.entries) {
       final file = e.value;
@@ -85,7 +89,8 @@ class AuthService {
       }
     }
 
-    final r = await http.Response.fromStream(await req.send());
+    final r = await http.Response.fromStream(
+        await req.send().timeout(const Duration(seconds: 45)));
     return DriverModel.fromJson(_parse(r)['driver']);
   }
 
@@ -102,8 +107,10 @@ class AuthService {
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      await http.post(Uri.parse('$_base/driver/logout'),
-          headers: await _headers());
+      await http
+          .post(Uri.parse('$_base/driver/logout'),
+              headers: await authorizedHeaders())
+          .timeout(const Duration(seconds: 20));
     } catch (_) {
       // Server tidak terjangkau: tetap keluar di perangkat ini.
     } finally {

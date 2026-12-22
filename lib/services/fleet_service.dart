@@ -4,23 +4,21 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/fleet_model.dart';
-import 'tracking_service.dart';
+import 'api_config.dart';
+import 'auth_service.dart';
 
 class FleetService {
-  static const String _selectedFleetKey = 'selected_fleet';
+  static final _selectedFleetKey = 'selected_fleet:${ApiConfig.baseUrl}';
 
   Future<dynamic> _call(String method, String path,
       [Map<String, String>? body]) async {
-    final prefs = await SharedPreferences.getInstance();
-    final request = http.Request(
-        method, Uri.parse('${TrackingService.baseUrl}/driver/$path'))
-      ..headers.addAll({
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ${prefs.getString('token')}',
-      });
+    final request =
+        http.Request(method, Uri.parse('${ApiConfig.baseUrl}/driver/$path'))
+          ..headers.addAll(await AuthService().authorizedHeaders());
     if (body != null) request.bodyFields = body;
 
-    final response = await http.Response.fromStream(await request.send());
+    final response = await http.Response.fromStream(
+        await request.send().timeout(const Duration(seconds: 30)));
     final data = jsonDecode(response.body);
     if (response.statusCode >= 300) {
       throw Exception(data['message'] ?? 'Gagal (${response.statusCode})');

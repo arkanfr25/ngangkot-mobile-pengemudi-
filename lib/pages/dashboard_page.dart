@@ -7,6 +7,7 @@ import '../models/fleet_model.dart';
 
 import '../services/auth_service.dart';
 import '../services/fleet_service.dart';
+import '../services/tracking_service.dart';
 
 import '../widgets/dashboard_menu_card.dart';
 
@@ -164,6 +165,11 @@ class _DashboardPageState extends State<DashboardPage> {
     });
 
     try {
+      final tracking = TrackingService();
+      if (tracking.busy) return;
+      if (!value && tracking.tracking) {
+        await tracking.stop();
+      }
       await authService.setOperationalStatus(value);
 
       if (!mounted) return;
@@ -172,11 +178,9 @@ class _DashboardPageState extends State<DashboardPage> {
         isActive = value;
       });
 
-      showMessage(
-        value
-            ? 'Status pengemudi aktif.'
-            : 'Status pengemudi nonaktif.',
-      );
+      showMessage(value
+          ? 'Status pengemudi aktif.'
+          : tracking.error ?? 'Status pengemudi nonaktif.');
     } catch (e) {
       if (!mounted) return;
 
@@ -195,6 +199,12 @@ class _DashboardPageState extends State<DashboardPage> {
     if (savingStatus || loadingStatus) return;
 
     try {
+      final tracking = TrackingService();
+      if (tracking.busy) {
+        showMessage('Tunggu proses GPS selesai, lalu coba lagi.');
+        return;
+      }
+      tracking.resetTracking();
       await authService.setOperationalStatus(false);
       await fleetService.clearSelectedFleet();
       await authService.logout();

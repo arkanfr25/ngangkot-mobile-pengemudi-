@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -7,24 +6,23 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/fleet_model.dart';
+import 'api_config.dart';
 import 'auth_service.dart';
 
+class _TrackingRejected implements Exception {
+  const _TrackingRejected(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class TrackingService extends ChangeNotifier {
-  static final TrackingService _instance =
-      TrackingService._internal();
+  static final TrackingService _instance = TrackingService._internal();
 
   factory TrackingService() => _instance;
 
   TrackingService._internal();
-
-  static const String baseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8000/api',
-  );
-
-  static const String token = String.fromEnvironment(
-    'DRIVER_TRACKING_TOKEN',
-  );
 
   final AuthService _authService = AuthService();
 
@@ -62,8 +60,7 @@ class TrackingService extends ChangeNotifier {
   }
 
   Future<void> _ensurePermission() async {
-    final enabled =
-        await Geolocator.isLocationServiceEnabled();
+    final enabled = await Geolocator.isLocationServiceEnabled();
 
     if (!enabled) {
       throw Exception('Aktifkan GPS perangkat terlebih dahulu.');
@@ -94,16 +91,30 @@ class TrackingService extends ChangeNotifier {
     String action,
     Map<String, dynamic> data,
   ) async {
+    final response = await http
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}/driver/tracking/$action'),
+          headers: {
+            ...await _authService.authorizedHeaders(),
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(data),
+        )
+        .timeout(const Duration(seconds: 30));
 
-    final response = await http.post(
-      Uri.parse('$baseUrl/driver/tracking/$action'),
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: jsonEncode(data),
-    ).timeout(const Duration(seconds: 30));
-
+    if (response.statusCode == 401) {
+      throw const _TrackingRejected('Sesi berakhir. Silakan masuk kembali.');
+    }
+    if (response.statusCode == 403) {
+      throw const _TrackingRejected('Akun pengemudi belum terverifikasi.');
+    }
+    if (response.statusCode == 404) {
+      throw const _TrackingRejected(
+          'Armada tidak ditemukan. Pilih ulang armada.');
+    }
+    if (response.statusCode == 409) {
+      throw const _TrackingRejected('Perjalanan sudah berakhir.');
+    }
     if (response.statusCode != 200) {
       throw Exception(
         'Server mengembalikan HTTP ${response.statusCode}.',
@@ -182,17 +193,25 @@ class TrackingService extends ChangeNotifier {
     try {
       final position = await _getPosition();
 
+      if (!tracking || busy || _fleet != fleet) return;
       await _request('update', {
         'angkot_id': fleet.id,
         'latitude': position.latitude,
         'longitude': position.longitude,
       });
 
+      if (!tracking || _fleet != fleet) return;
       points++;
       lastUpdatedAt = DateTime.now();
       connected = true;
       error = null;
+    } on _TrackingRejected catch (e) {
+      if (!tracking || _fleet != fleet) return;
+      resetTracking();
+      error = e.message;
+      await _authService.setOperationalStatus(false);
     } catch (e) {
+      if (!tracking || _fleet != fleet) return;
       connected = false;
       error = 'Lokasi belum terkirim. '
           'Sistem akan mencoba kembali.';
@@ -208,7 +227,8 @@ class TrackingService extends ChangeNotifier {
 
     busy = true;
     error = null;
-    notifyListeners();
+    // Penghentian di perangkat harus tetap berlaku saat jaringan putus.
+    resetTracking();
 
     try {
       // Tunggu request update sebelumnya selesai.
@@ -217,25 +237,29 @@ class TrackingService extends ChangeNotifier {
       await _request('stop', {
         'angkot_id': fleet.id,
       });
-
-      _locationTimer?.cancel();
-      _durationTimer?.cancel();
-
-      tracking = false;
-      connected = false;
-
-      _fleet = null;
-      _startedAt = null;
-      lastUpdatedAt = null;
-      points = 0;
-
-      await _authService.setOperationalStatus(false);
     } catch (e) {
-      error = 'Gagal mengakhiri perjalanan. '
-          'Periksa koneksi lalu coba kembali.';
+      error = 'GPS dihentikan. Lokasi terakhir bisa terlihat hingga 90 detik.';
     } finally {
       busy = false;
       notifyListeners();
+      await _authService.setOperationalStatus(false);
     }
+  }
+
+  // Always cancel device timers on sign-out, even when the server is offline.
+  void resetTracking() {
+    _locationTimer?.cancel();
+    _durationTimer?.cancel();
+
+    tracking = false;
+    connected = false;
+    error = null;
+
+    _fleet = null;
+    _startedAt = null;
+    lastUpdatedAt = null;
+    points = 0;
+
+    notifyListeners();
   }
 }
