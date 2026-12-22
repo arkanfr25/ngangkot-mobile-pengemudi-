@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/driver_document.dart';
 import '../models/driver_model.dart';
 
 import 'api_config.dart';
@@ -75,7 +75,7 @@ class AuthService {
   }
 
   Future<DriverModel> updateProfile(Map<String, String> fields,
-      {PlatformFile? ktp, PlatformFile? sim}) async {
+      {DriverDocument? ktp, DriverDocument? sim}) async {
     final req =
         http.MultipartRequest('POST', Uri.parse('$_base/driver/profile'))
           ..headers.addAll(await authorizedHeaders())
@@ -83,8 +83,8 @@ class AuthService {
 
     for (final e in {'foto_ktp': ktp, 'foto_sim': sim}.entries) {
       final file = e.value;
-      if (file?.bytes != null) {
-        req.files.add(http.MultipartFile.fromBytes(e.key, file!.bytes!,
+      if (file != null) {
+        req.files.add(http.MultipartFile.fromBytes(e.key, file.bytes,
             filename: file.name));
       }
     }

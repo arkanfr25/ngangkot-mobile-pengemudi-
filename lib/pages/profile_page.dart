@@ -1,7 +1,7 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
+import '../models/driver_document.dart';
 import '../models/driver_model.dart';
 import '../services/auth_service.dart';
 import '../widgets/app_text_field.dart';
@@ -24,7 +24,7 @@ class _ProfilePageState extends State<ProfilePage> {
   final city = TextEditingController();
   final nomorSim = TextEditingController();
   final alamat = TextEditingController();
-  PlatformFile? ktpFile, simFile;
+  DriverDocument? ktpFile, simFile;
   bool loading = false;
 
   @override
@@ -69,18 +69,15 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _pick(bool isKtp) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['jpg', 'jpeg', 'png'],
-      withData: true,
-    );
-    if (result == null || !mounted) return;
-    final file = result.files.single;
-    if (file.size > 2 * 1024 * 1024) {
-      _message('Ukuran foto maksimal 2 MB.');
-      return;
+    try {
+      final file = await DriverDocument.pick();
+      if (file == null || !mounted) return;
+      setState(() => isKtp ? ktpFile = file : simFile = file);
+    } on FormatException catch (error) {
+      if (mounted) _message(error.message);
+    } catch (_) {
+      if (mounted) _message('Foto tidak bisa dibaca. Pilih foto lain.');
     }
-    setState(() => isKtp ? ktpFile = file : simFile = file);
   }
 
   Future<void> _save() async {
@@ -187,7 +184,7 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _document(String title, PlatformFile? file, bool isKtp) {
+  Widget _document(String title, DriverDocument? file, bool isKtp) {
     final uploaded = driver.nomorSim.isNotEmpty;
     return DocumentTile(
       title: title,
