@@ -7,6 +7,7 @@ import '../constants/app_colors.dart';
 
 import 'dashboard_page.dart';
 import 'login_page.dart';
+import 'verification_page.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -90,6 +91,9 @@ class _AuthGateState extends State<AuthGate> {
 
         // JIKA PENGEMUDI SUDAH LOGIN
         if (snapshot.data != null) {
+          if (snapshot.data!.status != 'verified') {
+            return VerificationPage(driver: snapshot.data!);
+          }
           return DashboardPage(
             driver: snapshot.data!,
           );

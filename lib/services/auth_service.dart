@@ -1,36 +1,32 @@
-
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/driver_model.dart';
 
 class AuthService {
-  static const String _driverKey = 'driver_profile';
-  static const String _emailKey = 'driver_email';
-  static const String _passwordKey = 'driver_password';
-  static const String _loginKey = 'is_logged_in';
-  static const String _activeKey = 'driver_is_active';
+  static const _base = String.fromEnvironment('API_BASE_URL',
+      defaultValue: 'http://10.0.2.2:8000/api');
+  static const _tokenKey = 'token';
+  static const _activeKey = 'driver_is_active';
 
-  // MEMBACA SESSION
-  Future<DriverModel?> currentDriver() async {
+  Future<Map<String, String>> _headers() async {
     final prefs = await SharedPreferences.getInstance();
-
-    final isLoggedIn = prefs.getBool(_loginKey) ?? false;
-
-    if (!isLoggedIn) return null;
-
-    final raw = prefs.getString(_driverKey);
-
-    if (raw == null) {
-      await prefs.setBool(_loginKey, false);
-      return null;
-    }
-
-    return DriverModel.fromJson(
-      jsonDecode(raw) as Map<String, dynamic>,
-    );
+    final token = prefs.getString(_tokenKey);
+    return {
+      'Accept': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
   }
 
-  // REGISTRASI
+  Map<String, dynamic> _parse(http.Response r) {
+    final body = jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.statusCode >= 300) {
+      throw Exception(body['message'] ?? 'Gagal (${r.statusCode})');
+    }
+    return body;
+  }
+
   Future<void> register({
     required String name,
     required String email,
@@ -38,96 +34,77 @@ class AuthService {
     required String city,
     required String password,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    final existingEmail = prefs.getString(_emailKey);
-    final existingProfile = prefs.getString(_driverKey);
-
-    if (existingEmail == email && existingProfile != null) {
-      throw Exception('Email sudah terdaftar. Silakan login.');
-    }
-
-    final driver = DriverModel(
-      name: name,
-      email: email,
-      phone: phone,
-      city: city,
-    );
-
-    await prefs.setString(_emailKey, email);
-    await prefs.setString(_passwordKey, password);
-    await prefs.setString(
-      _driverKey,
-      jsonEncode(driver.toJson()),
-    );
-
-    await prefs.setBool(_loginKey, false);
-    await prefs.setBool(_activeKey, false);
+    _parse(await http.post(Uri.parse('$_base/driver/register'), headers: {
+      'Accept': 'application/json'
+    }, body: {
+      'name': name,
+      'email': email,
+      'phone': phone,
+      'city': city,
+      'password': password,
+    }));
   }
 
-  // LOGIN
-  Future<DriverModel> login(
-    String email,
-    String password,
-  ) async {
+  Future<DriverModel> login(String email, String password) async {
+    final data = _parse(await http.post(Uri.parse('$_base/driver/login'),
+        headers: {'Accept': 'application/json'},
+        body: {'email': email, 'password': password}));
     final prefs = await SharedPreferences.getInstance();
-
-    final savedEmail = prefs.getString(_emailKey);
-    final savedPassword = prefs.getString(_passwordKey);
-    final raw = prefs.getString(_driverKey);
-
-    if (savedEmail == null ||
-        savedPassword == null ||
-        raw == null) {
-      throw Exception('Akun belum terdaftar. Silakan daftar dahulu.');
-    }
-
-    if (email.trim().toLowerCase() != savedEmail.toLowerCase() ||
-        password != savedPassword) {
-      throw Exception('Email atau kata sandi salah.');
-    }
-
-    final driver = DriverModel.fromJson(
-      jsonDecode(raw) as Map<String, dynamic>,
-    );
-
-    await prefs.setBool(_loginKey, true);
-
-    return driver;
+    await prefs.setString(_tokenKey, data['token']);
+    return DriverModel.fromJson(data['driver']);
   }
 
-  // MEMBACA STATUS OPERASIONAL
+  Future<DriverModel?> currentDriver() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString(_tokenKey) == null) return null;
+
+    final r = await http.get(Uri.parse('$_base/driver/me'),
+        headers: await _headers());
+    if (r.statusCode == 401) {
+      await prefs.remove(_tokenKey);
+      return null;
+    }
+    return DriverModel.fromJson(_parse(r)['driver']);
+  }
+
+  Future<DriverModel> updateProfile(Map<String, String> fields,
+      {PlatformFile? ktp, PlatformFile? sim}) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$_base/driver/profile'))
+      ..headers.addAll(await _headers())
+      ..fields.addAll(fields);
+
+    for (final e in {'foto_ktp': ktp, 'foto_sim': sim}.entries) {
+      final file = e.value;
+      if (file?.bytes != null) {
+        req.files.add(http.MultipartFile.fromBytes(e.key, file!.bytes!,
+            filename: file.name));
+      }
+    }
+
+    final r = await http.Response.fromStream(await req.send());
+    return DriverModel.fromJson(_parse(r)['driver']);
+  }
+
   Future<bool> getOperationalStatus() async {
     final prefs = await SharedPreferences.getInstance();
-
     return prefs.getBool(_activeKey) ?? false;
   }
 
-  // MENGUBAH STATUS OPERASIONAL
   Future<void> setOperationalStatus(bool active) async {
     final prefs = await SharedPreferences.getInstance();
-
     await prefs.setBool(_activeKey, active);
   }
 
-  // SIMPAN PROFIL
-  Future<void> saveProfile(DriverModel driver) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    await prefs.setString(
-      _driverKey,
-      jsonEncode(driver.toJson()),
-    );
-  }
-
-  // LOGOUT
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
-
-    // Logout otomatis menonaktifkan pengemudi.
-    await prefs.setBool(_activeKey, false);
-
-    // Akun tetap tersimpan.
-    await prefs.setBool(_loginKey, false);
+    try {
+      await http.post(Uri.parse('$_base/driver/logout'),
+          headers: await _headers());
+    } catch (_) {
+      // Server tidak terjangkau: tetap keluar di perangkat ini.
+    } finally {
+      await prefs.remove(_tokenKey);
+      await prefs.setBool(_activeKey, false);
+    }
   }
 }

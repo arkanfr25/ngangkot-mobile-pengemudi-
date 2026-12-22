@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
@@ -13,223 +12,162 @@ class FleetPage extends StatefulWidget {
 }
 
 class _FleetPageState extends State<FleetPage> {
-  final FleetService fleetService = FleetService();
-
-  FleetModel? selectedFleet;
-  FleetModel? confirmedFleet;
-
-  bool isLoading = true;
-  bool isSaving = false;
+  final service = FleetService();
+  List<FleetModel> fleets = [];
+  int? selectedId;
+  bool loading = true;
 
   @override
   void initState() {
     super.initState();
-    loadSelectedFleet();
+    _load();
   }
 
-  bool isSameFleet(FleetModel? first, FleetModel second) {
-    return first?.plateNumber == second.plateNumber &&
-        first?.routeName == second.routeName;
-  }
-
-  Future<void> loadSelectedFleet() async {
-    FleetModel? savedFleet;
-
-    try {
-      savedFleet = await fleetService.getSelectedFleet();
-    } catch (_) {
-      savedFleet = null;
-    }
-
+  void _error(Object e) {
     if (!mounted) return;
-
-    FleetModel? matchedFleet;
-
-    for (final fleet in availableFleets) {
-      if (isSameFleet(savedFleet, fleet)) {
-        matchedFleet = fleet;
-        break;
-      }
-    }
-
-    setState(() {
-      confirmedFleet = matchedFleet;
-
-      selectedFleet = matchedFleet ??
-          (availableFleets.isNotEmpty
-              ? availableFleets.first
-              : null);
-
-      isLoading = false;
-    });
-  }
-
-  // Placeholder untuk fitur CRUD armada.
-  void showPlaceholder(String feature) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Fitur $feature belum tersedia.',
-        ),
-      ),
-    );
+        SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
   }
 
-  Future<void> confirmFleet() async {
-    final fleet = selectedFleet;
-
-    if (fleet == null || isSaving) return;
-
-    setState(() {
-      isSaving = true;
-    });
-
+  Future<void> _load() async {
     try {
-      await fleetService.saveSelectedFleet(fleet);
-
+      final list = await service.getFleets();
+      final saved = await service.getSelectedFleet();
+      final match = list.where((f) => f.id == saved?.id).toList();
+      // Samakan pilihan tersimpan dengan data server
+      if (match.isEmpty) {
+        await service.clearSelectedFleet();
+      } else {
+        await service.saveSelectedFleet(match.first);
+      }
       if (!mounted) return;
-
-      Navigator.pop(context, true);
+      setState(() {
+        fleets = list;
+        selectedId = match.isEmpty ? null : match.first.id;
+      });
     } catch (e) {
-      if (!mounted) return;
+      _error(e);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal menyimpan armada: $e'),
+  Future<void> _form([FleetModel? fleet]) async {
+    try {
+      final trayeks = await service.getTrayeks();
+      if (!mounted) return;
+      var plate = fleet?.plateNumber ?? '';
+      int? trayekId = fleet?.trayekId;
+
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(fleet == null ? 'Tambah armada' : 'Edit armada'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              initialValue: plate,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: 'Plat nomor'),
+              onChanged: (v) => plate = v,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              value: trayekId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Trayek'),
+              items: [
+                for (final t in trayeks)
+                  DropdownMenuItem<int>(
+                    value: t['id'] as int,
+                    child: Text(t['nama_trayek'],
+                        overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => trayekId = v,
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Batal')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Simpan')),
+          ],
         ),
       );
-    } finally {
-      if (mounted) {
-        setState(() {
-          isSaving = false;
-        });
+
+      if (ok != true) return;
+      if (plate.trim().isEmpty || trayekId == null) {
+        _error('Plat nomor dan trayek wajib diisi.');
+        return;
       }
+      await service.saveFleet(plate.trim().toUpperCase(), trayekId!,
+          id: fleet?.id);
+      await _load();
+    } catch (e) {
+      _error(e);
     }
   }
 
-  Widget buildFleetCard(FleetModel fleet) {
-    final selected = isSameFleet(selectedFleet, fleet);
-    final confirmed = isSameFleet(confirmedFleet, fleet);
+  Future<void> _delete(FleetModel fleet) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Hapus ${fleet.plateNumber}?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Batal')),
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Hapus')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await service.deleteFleet(fleet.id);
+      await _load();
+    } catch (e) {
+      _error(e);
+    }
+  }
 
+  Future<void> _confirm() async {
+    final fleet = fleets.firstWhere((f) => f.id == selectedId);
+    await service.saveSelectedFleet(fleet);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  Widget _card(FleetModel fleet) {
+    final selected = fleet.id == selectedId;
     return Card(
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 12),
-      color: selected
-          ? AppColors.lightBlue
-          : Colors.white,
+      color: selected ? AppColors.lightBlue : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(15),
         side: BorderSide(
-          color: selected
-              ? AppColors.primaryBlue
-              : AppColors.border,
-        ),
+            color: selected ? AppColors.primaryBlue : AppColors.border),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(15),
-        onTap: isSaving
-            ? null
-            : () {
-                setState(() {
-                  selectedFleet = fleet;
-                });
-              },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 16,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: selected
-                    ? AppColors.primaryBlue
-                    : AppColors.greyText,
-                size: 23,
-              ),
-
-              const SizedBox(width: 12),
-
-              Expanded(
-                child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      fleet.routeName,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
-                      ),
-                    ),
-
-                    const SizedBox(height: 5),
-
-                    Text(
-                      fleet.plateNumber,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.greyText,
-                      ),
-                    ),
-
-                    if (confirmed) ...[
-                      const SizedBox(height: 8),
-
-                      const Row(
-                        children: [
-                          Icon(
-                            Icons.check_circle,
-                            size: 13,
-                            color: AppColors.green,
-                          ),
-                          SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Terkonfirmasi',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppColors.green,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              IconButton(
-                tooltip: 'Edit armada',
-                onPressed: isSaving
-                    ? null
-                    : () => showPlaceholder('edit armada'),
-                icon: const Icon(
-                  Icons.edit_outlined,
-                  color: AppColors.primaryBlue,
-                  size: 20,
-                ),
-              ),
-
-              IconButton(
-                tooltip: 'Hapus armada',
-                onPressed: isSaving
-                    ? null
-                    : () => showPlaceholder('hapus armada'),
-                icon: const Icon(
-                  Icons.delete_outline,
-                  color: Colors.redAccent,
-                  size: 21,
-                ),
-              ),
-            ],
-          ),
-        ),
+      child: ListTile(
+        onTap: () => setState(() => selectedId = fleet.id),
+        leading: Icon(Icons.directions_bus,
+            color: selected ? AppColors.primaryBlue : AppColors.greyText),
+        title: Text(fleet.plateNumber,
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text('Trayek: ${fleet.routeName}'),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+              onPressed: () => _form(fleet),
+              icon: const Icon(Icons.edit_outlined,
+                  color: AppColors.primaryBlue)),
+          IconButton(
+              onPressed: () => _delete(fleet),
+              icon:
+                  const Icon(Icons.delete_outline, color: Colors.redAccent)),
+        ]),
       ),
     );
   }
@@ -237,114 +175,30 @@ class _FleetPageState extends State<FleetPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Armada & Trayek'),
+      appBar: AppBar(title: const Text('Armada Saya')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _form(),
+        backgroundColor: AppColors.primaryBlue,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Tambah'),
       ),
-
-      body: isLoading
-          ? const Center(
-              child: CircularProgressIndicator(),
-            )
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 90),
               children: [
-                const Text(
-                  'Kelola dan pilih kendaraan yang akan dioperasikan.',
-                  style: TextStyle(
-                    color: AppColors.greyText,
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Daftar armada',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-
-                    ElevatedButton.icon(
-                      onPressed: isSaving
-                          ? null
-                          : () => showPlaceholder(
-                                'tambah armada',
-                              ),
-                      icon: const Icon(
-                        Icons.add,
-                        size: 18,
-                      ),
-                      label: const Text('Tambah armada'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor:
-                            AppColors.primaryBlue,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
+                const Text('Pilih angkot yang akan dioperasikan hari ini.',
+                    style: TextStyle(color: AppColors.greyText)),
                 const SizedBox(height: 16),
-
-                ...availableFleets.map(buildFleetCard),
-
-                const SizedBox(height: 16),
-
-                SizedBox(
-                  height: 52,
-                  child: ElevatedButton.icon(
-                    onPressed:
-                        selectedFleet == null || isSaving
-                            ? null
-                            : confirmFleet,
-                    icon: isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.check),
-                    label: Text(
-                      isSaving
-                          ? 'Menyimpan...'
-                          : 'Konfirmasi Armada',
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                          AppColors.primaryBlue,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-
-                const Text(
-                  'Armada yang dikonfirmasi akan digunakan '
-                  'saat pelacakan GPS.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppColors.greyText,
-                    fontSize: 12,
-                  ),
+                if (fleets.isEmpty)
+                  const Text('Belum ada armada. Tekan Tambah.'),
+                ...fleets.map(_card),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: selectedId == null ? null : _confirm,
+                  icon: const Icon(Icons.check),
+                  label: const Text('Konfirmasi Armada'),
                 ),
               ],
             ),

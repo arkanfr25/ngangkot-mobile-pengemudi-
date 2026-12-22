@@ -5,6 +5,7 @@ import '../widgets/app_text_field.dart';
 import '../widgets/primary_button.dart';
 import 'dashboard_page.dart';
 import 'register_page.dart';
+import 'verification_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -36,7 +37,9 @@ class _LoginPageState extends State<LoginPage> {
       final driver = await AuthService().login(email.text.trim(), password.text);
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(
-        builder: (_) => DashboardPage(driver: driver),
+        builder: (_) => driver.status == 'verified'
+            ? DashboardPage(driver: driver)
+            : VerificationPage(driver: driver),
       ));
     } catch (e) {
       _message(e.toString().replaceFirst('Exception: ', ''));
@@ -73,7 +76,7 @@ class _LoginPageState extends State<LoginPage> {
                 style: TextStyle(color: AppColors.greyText)),
             const SizedBox(height: 38),
             AppTextField(
-              label: 'Email / Nomor telepon',
+              label: 'Email',
               hint: 'contoh@email.com',
               controller: email,
               icon: Icons.email_outlined,
