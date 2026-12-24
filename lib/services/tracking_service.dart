@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../models/fleet_model.dart';
 import 'api_config.dart';
 import 'auth_service.dart';
+import 'history_service.dart';
 
 class _TrackingRejected implements Exception {
   const _TrackingRejected(this.message);
@@ -228,9 +229,19 @@ class TrackingService extends ChangeNotifier {
     busy = true;
     error = null;
     // Penghentian di perangkat harus tetap berlaku saat jaringan putus.
+    // Catat data perjalanan sebelum dikosongkan
+    final trip = {
+      'plate': fleet.plateNumber,
+      'route': fleet.routeName,
+      'start': _startedAt!.toIso8601String(),
+      'end': DateTime.now().toIso8601String(),
+      'duration': formattedDuration,
+    };
     resetTracking();
 
     try {
+      await HistoryService().add(trip);
+
       // Tunggu request update sebelumnya selesai.
       await _pendingUpdate;
 

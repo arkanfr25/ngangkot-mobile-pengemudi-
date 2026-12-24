@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
@@ -16,6 +15,8 @@ import 'profile_page.dart';
 import 'fleet_page.dart';
 import 'gps_page.dart';
 import 'history_page.dart';
+import 'guide_page.dart';
+import '../services/history_service.dart';
 
 class DashboardPage extends StatefulWidget {
   final DriverModel driver;
@@ -43,6 +44,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    HistoryService.owner = widget.driver.email;
     loadStatus();
   }
 
@@ -520,6 +522,17 @@ class _DashboardPageState extends State<DashboardPage> {
                   },
                 ),
               ],
+            ),
+
+            const SizedBox(height: 12),
+
+            OutlinedButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const GuidePage()),
+              ),
+              icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Panduan Pengemudi'),
             ),
 
             const SizedBox(height: 22),
